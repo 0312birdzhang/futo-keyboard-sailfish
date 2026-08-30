@@ -95,6 +95,7 @@ fi
 %license %{_licensedir}/%{name}/YEKA-ZIP-LICENSE.txt
 %license %{_licensedir}/%{name}/MODIFIED-NOTICE.md
 %attr(0755,root,root) %{_libexecdir}/futo-keyboard-engine
+%attr(0755,root,root) %{_libexecdir}/futo-keyboard-chinese
 %attr(0755,root,root) %{_libexecdir}/futo-keyboard-helper
 %attr(0755,root,root) %{_libexecdir}/futo-keyboard-secrets
 %attr(4755,root,root) %{_libexecdir}/futo-keyboard-keyring

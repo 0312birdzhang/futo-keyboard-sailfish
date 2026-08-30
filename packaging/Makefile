@@ -5,6 +5,8 @@ BUILD_DIR ?= build/$(ARCH)
 LIBDIR ?= $(PREFIX)/lib64
 
 ENGINE_BINARY ?= $(BUILD_DIR)/futo-keyboard-engine
+CHINESE_BINARY ?= $(BUILD_DIR)/futo-keyboard-chinese
+CHINESE_DICT ?= engine/googlepinyin/data/dict_pinyin_64.dat
 HELPER_BINARY ?= $(BUILD_DIR)/futo-keyboard-helper
 SECRETS_BINARY ?= $(BUILD_DIR)/futo-keyboard-secrets
 KEYRING_BINARY ?= $(BUILD_DIR)/futo-keyboard-keyring
@@ -198,6 +200,8 @@ check:
 
 install: check
 	install -Dm0755 "$(ENGINE_BINARY)" "$(DESTDIR)$(PREFIX)/libexec/futo-keyboard-engine"
+	install -Dm0755 "$(CHINESE_BINARY)" "$(DESTDIR)$(PREFIX)/libexec/futo-keyboard-chinese"
+	install -Dm0644 "$(CHINESE_DICT)" "$(PACKAGE_ROOT)/data/dict_pinyin_64.dat"
 	install -Dm0755 "$(HELPER_BINARY)" "$(DESTDIR)$(PREFIX)/libexec/futo-keyboard-helper"
 	install -Dm0755 "$(SECRETS_BINARY)" "$(DESTDIR)$(PREFIX)/libexec/futo-keyboard-secrets"
 	install -Dm0755 "$(KEYRING_BINARY)" "$(DESTDIR)$(PREFIX)/libexec/futo-keyboard-keyring"

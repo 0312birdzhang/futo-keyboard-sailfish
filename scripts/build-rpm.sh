@@ -37,6 +37,7 @@ mkdir -p "$STAGING/$NAME-$VERSION/build/$ARCH"
 for file in \
     futo-keyboard-engine futo-keyboard-helper futo-keyboard-secrets \
     futo-keyboard-keyring futo-keyboard-focus futo-keyboard-appsupport futo-keyboard-voice \
+    futo-keyboard-chinese \
     libfuto-maliit-policy.so.1 libcomposeplatforminputcontextplugin.so \
     libafutomaliitcomposewrapper.so libQt5WaylandClient.so.5.6.3 \
     libQt5WaylandClientFutoOriginal.so.5.6.3 stock-wayland.sha256; do
@@ -72,6 +73,7 @@ chmod 0755 "$STAGING/$NAME-$VERSION/scripts/"*.sh \
     "$STAGING/$NAME-$VERSION/build/$ARCH/futo-keyboard-focus" \
     "$STAGING/$NAME-$VERSION/build/$ARCH/futo-keyboard-appsupport" \
     "$STAGING/$NAME-$VERSION/build/$ARCH/futo-keyboard-voice" \
+    "$STAGING/$NAME-$VERSION/build/$ARCH/futo-keyboard-chinese" \
     "$STAGING/$NAME-$VERSION/build/$ARCH/libfuto-maliit-policy.so.1" \
     "$STAGING/$NAME-$VERSION/build/$ARCH/libcomposeplatforminputcontextplugin.so" \
     "$STAGING/$NAME-$VERSION/build/$ARCH/libafutomaliitcomposewrapper.so" \

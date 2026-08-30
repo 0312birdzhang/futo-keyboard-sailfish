@@ -126,6 +126,29 @@ if [[ ${FUTO_SKIP_CORE_BUILD:-0} != 1 ]]; then
     -o "$BUILD/futo-keyboard-engine"
 "$STRIP" "$BUILD/futo-keyboard-engine"
 
+# Chinese (Pinyin) composition engine wrapping libgooglepinyin.
+"$CXX" "${TARGET_COMPILE_FLAGS[@]}" -std=c++17 -O2 -DNDEBUG \
+    -I"$ROOT/engine/googlepinyin" \
+    "$ROOT/engine/googlepinyin/chinese_engine.cpp" \
+    "$ROOT/engine/googlepinyin/pinyinime.cpp" \
+    "$ROOT/engine/googlepinyin/dicttrie.cpp" \
+    "$ROOT/engine/googlepinyin/lpicache.cpp" \
+    "$ROOT/engine/googlepinyin/matrixsearch.cpp" \
+    "$ROOT/engine/googlepinyin/ngram.cpp" \
+    "$ROOT/engine/googlepinyin/searchutility.cpp" \
+    "$ROOT/engine/googlepinyin/spellingtable.cpp" \
+    "$ROOT/engine/googlepinyin/spellingtrie.cpp" \
+    "$ROOT/engine/googlepinyin/splparser.cpp" \
+    "$ROOT/engine/googlepinyin/mystdlib.cpp" \
+    "$ROOT/engine/googlepinyin/utf16char.cpp" \
+    "$ROOT/engine/googlepinyin/utf16reader.cpp" \
+    "$ROOT/engine/googlepinyin/userdict.cpp" \
+    "$ROOT/engine/googlepinyin/dictlist.cpp" \
+    "$ROOT/engine/googlepinyin/sync.cpp" \
+    "$ROOT/engine/googlepinyin/dictbuilder.cpp" \
+    -o "$BUILD/futo-keyboard-chinese"
+"$STRIP" "$BUILD/futo-keyboard-chinese"
+
 "$CC" "${TARGET_COMPILE_FLAGS[@]}" -std=c11 -O2 -DNDEBUG -fPIC -shared \
     -Wl,-soname,libfuto-maliit-policy.so.1 \
     "$ROOT/hardware/futo_maliit_policy.c" -ldl \

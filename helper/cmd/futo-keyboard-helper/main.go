@@ -41,6 +41,8 @@ const (
 	contentChangedSignal      = "ContentChanged"
 	objectPath                = dbus.ObjectPath("/org/hb/FutoKeyboard1")
 	enginePath                = "/usr/libexec/futo-keyboard-engine"
+	chineseEnginePath         = "/usr/libexec/futo-keyboard-chinese"
+	chineseSysDict            = "/usr/share/futo-keyboard-sailfish/data/dict_pinyin_64.dat"
 	voicePath                 = "/usr/libexec/futo-keyboard-voice"
 	bundledDictionaryDir      = "/usr/share/futo-keyboard-sailfish/dictionaries"
 	bundledVoiceModelPath     = "/usr/share/futo-keyboard-sailfish/voice/tiny_acft_q8_0.bin"
@@ -553,6 +555,106 @@ func (engine *engineProcess) close() {
 
 func (engine *engineProcess) reload() {
 	engine.close()
+}
+
+// chineseEngineProcess wraps futo-keyboard-chinese, a small worker that turns a
+// pinyin spelling string into candidate hanzi using libgooglepinyin.
+type chineseEngineProcess struct {
+	mu      sync.Mutex
+	command *exec.Cmd
+	stdin   io.WriteCloser
+	stdout  *bufio.Reader
+}
+
+func (e *chineseEngineProcess) startLocked() error {
+	if e.command != nil && e.command.Process != nil {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "/home/defaultuser"
+	}
+	usrDictDir := filepath.Join(home, ".config", "futo-keyboard-sailfish", "pinyin")
+	usrDict := filepath.Join(usrDictDir, "usr_dict.dat")
+	if err := os.MkdirAll(usrDictDir, 0700); err != nil {
+		return err
+	}
+	command := exec.Command(chineseEnginePath,
+		"--sysdict", chineseSysDict, "--usrdict", usrDict)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdoutPipe, err := command.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return err
+	}
+	command.Stderr = os.Stderr
+	if err := command.Start(); err != nil {
+		_ = stdin.Close()
+		return err
+	}
+	e.command = command
+	e.stdin = stdin
+	e.stdout = bufio.NewReaderSize(stdoutPipe, 32*1024)
+	go func(process *exec.Cmd) {
+		if err := process.Wait(); err != nil {
+			log.Printf("chinese engine stopped: %v", err)
+		}
+	}(command)
+	return nil
+}
+
+func (e *chineseEngineProcess) resetLocked() {
+	if e.stdin != nil {
+		_ = e.stdin.Close()
+	}
+	if e.command != nil && e.command.Process != nil {
+		_ = e.command.Process.Kill()
+	}
+	e.command = nil
+	e.stdin = nil
+	e.stdout = nil
+}
+
+func (e *chineseEngineProcess) predict(code string, limit int32) ([]string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := e.startLocked(); err != nil {
+			return nil, err
+		}
+		request := fmt.Sprintf("SEARCH\t%s\t%d\n", code, limit)
+		if _, err := io.WriteString(e.stdin, request); err != nil {
+			e.resetLocked()
+			continue
+		}
+		response, err := e.stdout.ReadString('\n')
+		if err != nil {
+			e.resetLocked()
+			continue
+		}
+		response = strings.TrimRight(response, "\r\n")
+		if strings.HasPrefix(response, "ERROR\t") {
+			return nil, errors.New(strings.TrimPrefix(response, "ERROR\t"))
+		}
+		if !strings.HasPrefix(response, "OK\t") {
+			return nil, errors.New("invalid response from chinese engine")
+		}
+		var suggestions []string
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(response, "OK\t")), &suggestions); err != nil {
+			return nil, fmt.Errorf("decode chinese engine response: %w", err)
+		}
+		return suggestions, nil
+	}
+	return nil, errors.New("chinese engine is unavailable")
+}
+
+func (e *chineseEngineProcess) close() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.resetLocked()
 }
 
 type learnedStore struct {
@@ -2476,6 +2578,7 @@ func (store *vaultStore) importCredentialZIP(path,
 type service struct {
 	bus                      *dbus.Conn
 	engine                   engineProcess
+	chineseEngine            chineseEngineProcess
 	codec                    *secureFileCodec
 	learned                  *learnedStore
 	history                  *historyStore
@@ -3598,6 +3701,25 @@ func (service *service) Suggest(language, word string, limit int32) ([]string, *
 	personal := service.withoutSuppressed(
 		service.learned.matches(language, word, int(limit)))
 	return mergeSuggestions(word, personal, dictionary, int(limit)), nil
+}
+
+// ChinesePredict returns pinyin composition candidates for the given pinyin
+// spelling string. It is independent of the Latin prediction engine and is
+// selected by enabling the Chinese (ZH) language in the keyboard settings.
+func (service *service) ChinesePredict(code string, limit int32) ([]string, *dbus.Error) {
+	if limit < 1 {
+		limit = 1
+	} else if limit > 50 {
+		limit = 50
+	}
+	if code == "" {
+		return []string{}, nil
+	}
+	candidates, err := service.chineseEngine.predict(code, limit)
+	if err != nil {
+		return nil, dbus.MakeFailedError(err)
+	}
+	return candidates, nil
 }
 
 func (service *service) Correct(language, word string) (string, *dbus.Error) {
@@ -5070,7 +5192,10 @@ func (service *service) ImportChromePasswords(sender dbus.Sender, token string) 
 }
 
 func (service *service) ListSupportedLanguages() (string, *dbus.Error) {
-	data, err := json.Marshal(supportedLanguages)
+	languages := make([]languageInfo, 0, len(supportedLanguages)+1)
+	languages = append(languages, supportedLanguages...)
+	languages = append(languages, languageInfo{Code: "ZH", File: "", Name: "中文 (拼音)"})
+	data, err := json.Marshal(languages)
 	if err != nil {
 		return "", dbus.MakeFailedError(err)
 	}

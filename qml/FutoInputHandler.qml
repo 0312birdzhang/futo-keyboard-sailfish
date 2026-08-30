@@ -1214,6 +1214,77 @@ InputHandler {
         return suggestions.length
     }
 
+    // --- Chinese (Pinyin) composition mode -----------------------------------
+    // Enabled by selecting the Chinese (ZH) prediction language in the keyboard
+    // settings. While active, latin letter keys accumulate into a pinyin buffer
+    // and candidates come from futo-keyboard-chinese instead of the Latin
+    // predictor. The normal prediction pipeline is bypassed.
+    readonly property bool chineseMode: {
+        var langs = String(activePredictionLanguages || "").split(",")
+        return langs.indexOf("ZH") >= 0
+    }
+    property string chineseBuffer: ""
+    readonly property bool chineseComposing: chineseBuffer !== ""
+
+    function refreshChineseCandidates() {
+        if (chineseBuffer === "") {
+            predictionModel.clear()
+            suggestionsUpdated()
+            return
+        }
+        helper.typedCall("ChinesePredict", [chineseBuffer, 10],
+            function (result) {
+                if (!chineseMode) return
+                replacePredictionSuggestions(result || [])
+                suggestionsUpdated()
+            },
+            function () {})
+    }
+
+    function commitChineseCandidate(text) {
+        MInputMethodQuick.sendCommit(String(text))
+        chineseBuffer = ""
+        preedit = ""
+        predictionModel.clear()
+        suggestionsUpdated()
+    }
+
+    function handleChineseKey(key) {
+        if (!key) return true
+        var k = key.key
+        var text = String(key.text || "")
+        if (k === Qt.Key_Backspace) {
+            if (chineseBuffer.length > 0) {
+                chineseBuffer = chineseBuffer.slice(0, -1)
+                preedit = chineseBuffer
+                refreshChineseCandidates()
+            } else {
+                MInputMethodQuick.sendCommit("", -1, 1)
+            }
+            return true
+        }
+        if (k === Qt.Key_Space || k === Qt.Key_Return || k === Qt.Key_Enter) {
+            if (chineseComposing && predictionModel.count > 0) {
+                commitChineseCandidate(predictionModel.get(0).text)
+            } else if (k === Qt.Key_Space) {
+                MInputMethodQuick.sendCommit(" ")
+            }
+            return true
+        }
+        if (text.length === 1 && text >= "a" && text <= "z" || text.length === 1 && text >= "A" && text <= "Z") {
+            chineseBuffer += text.toLocaleLowerCase()
+            preedit = chineseBuffer
+            refreshChineseCandidates()
+            return true
+        }
+        // Any other key commits the current composition (if any) and is swallowed.
+        if (chineseComposing) {
+            commitChineseCandidate(predictionModel.count > 0 ? predictionModel.get(0).text : "")
+        }
+        return true
+    }
+
+
     ProfileControl {
         id: systemFeedback
     }
@@ -4216,6 +4287,10 @@ InputHandler {
     }
 
     function applyPrediction(replacement) {
+        if (chineseMode && chineseComposing) {
+            commitChineseCandidate(replacement)
+            return
+        }
         if (preedit === "" && editingWord !== "") {
             var replacingSwipe = swipeReplacementActive
             var previousSwipeWord = swipePreviousWord
@@ -4300,6 +4375,10 @@ InputHandler {
 			resetSwipePath()
 			return true
 		}
+        if (chineseMode) {
+            playAutomaticKeySound(pressedKey)
+            return handleChineseKey(pressedKey)
+        }
         // handleKeyClick is the reliable callback for ordinary CharacterKey
         // instances on the Sailfish keyboard stack used by this phone.
         // Custom keys marked manualFeedbackOnPress already play on touch-down.
