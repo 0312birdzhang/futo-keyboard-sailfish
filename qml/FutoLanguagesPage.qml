@@ -284,6 +284,7 @@ Page {
         ListElement { code: "SR"; title: "Српски (ћирилица)" }
         ListElement { code: "AR"; title: "العربية" }
         ListElement { code: "FA"; title: "فارسی" }
+        ListElement { code: "ZH"; title: "中文 (拼音)" }
     }
 
     SilicaFlickable {

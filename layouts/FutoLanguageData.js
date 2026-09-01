@@ -30,7 +30,8 @@ var languages = [
     { code: "SR_LATN", name: "Srpski (latinica)", prediction: true },
     { code: "FI", name: "Suomi", prediction: true },
     { code: "SV", name: "Svenska", prediction: true },
-    { code: "TR", name: "Türkçe", prediction: true }
+    { code: "TR", name: "Türkçe", prediction: true },
+    { code: "ZH", name: "中文 (拼音)", prediction: true }
 ]
 
 function entry(code) {
