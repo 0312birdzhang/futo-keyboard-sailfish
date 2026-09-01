@@ -7,7 +7,6 @@ import Nemo.Configuration 1.0
 import com.jolla.keyboard 1.0
 import com.meego.maliitquick 1.0
 import ".."
-import "FutoEmojiData.js" as EmojiData
 import "FutoSymbolData.js" as SymbolData
 import "FutoLetterLayouts.js" as LetterLayouts
 import "FutoLanguageData.js" as LanguageData
@@ -32,6 +31,7 @@ FutoKeyboardLayout {
         property int layoutDefaultsVersion: 2
         property string enabledLanguages: "EN,NL,TR"
         property bool automaticLanguageDetection: true
+		property bool mergeSameLayoutLanguages: true
         property string manualPredictionLanguage: ""
         property int symbolNumberLayout: 0
         property int emojiStyle: 3
@@ -59,6 +59,9 @@ FutoKeyboardLayout {
     readonly property real emojiSizeScale: clampedEmojiSizeScale(
                                                layoutSettings.emojiSizeScale)
     readonly property bool numberRowEnabled: layoutSettings.numberRowEnabled
+	readonly property real numberRowHeightScale: 0.67
+	readonly property real keyboardPanelHeight: (4 + (numberRowEnabled
+			? numberRowHeightScale : 0)) * keyHeight
     readonly property bool automaticPrivateInput: MInputMethodQuick.hiddenText
             || !MInputMethodQuick.predictionEnabled
             || !!MInputMethodQuick.extensions.privateMode
@@ -74,15 +77,24 @@ FutoKeyboardLayout {
             : (layoutSettings.incognitoMode || automaticPrivateInput)
     readonly property int enabledLetterLayoutCount: configuredLayoutGroups().length
     readonly property int enabledLanguageCount: enabledPredictionLanguages().length
-    readonly property int languageSwitchCount: layoutSettings.automaticLanguageDetection
+    readonly property bool languagesShareActiveLayout:
+		layoutSettings.automaticLanguageDetection
+		&& layoutSettings.mergeSameLayoutLanguages
+    readonly property int languageSwitchCount: languagesShareActiveLayout
             ? enabledLetterLayoutCount : enabledLanguageCount
     readonly property string currentLetterLayoutName: letterLayoutName(layoutVariant)
     readonly property string currentLetterLayoutMenuName: LetterLayouts.menuName(layoutVariant)
-    readonly property string currentLayoutLanguages: languageNamesForLayout(layoutVariant)
-    readonly property string currentLayoutLanguageCodes: languagesForLayout(layoutVariant).join("+")
+    readonly property string currentLayoutLanguages: languagesShareActiveLayout
+			? languageNamesForLayout(layoutVariant)
+			: LanguageData.name(selectedPredictionLanguage(layoutVariant))
+    readonly property string currentLayoutLanguageCodes: languagesShareActiveLayout
+			? languagesForLayout(layoutVariant).join("+")
+			: selectedPredictionLanguage(layoutVariant)
     readonly property bool usesArabicDigits: LetterLayouts.script(layoutVariant) === "arabic"
+    readonly property bool usesPersianDigits: LetterLayouts.script(layoutVariant) === "persian"
+    readonly property bool usesLocalizedDigits: usesArabicDigits || usesPersianDigits
     readonly property string currentLayoutMenuLanguageLabel: {
-        if (!layoutSettings.automaticLanguageDetection)
+        if (!languagesShareActiveLayout)
             return selectedPredictionLanguage(layoutVariant)
         var languages = languagesForLayout(layoutVariant)
         return languages.length > 2 ? qsTr("MULTI") : languages.join("+")
@@ -110,13 +122,26 @@ FutoKeyboardLayout {
             && keyboard.inputHandler.cursorMoveMode
     property bool recentEmojiViewActive: false
     property var recentEmojiViewEntries: []
+    property bool suppressNextLayoutSwipeCancel: false
+    property bool suppressNextLanguageSwipeCancel: false
 
     onEmojiModeChanged: {
         if (!emojiMode)
             endRecentEmojiView()
     }
 
-    readonly property int emojiCategoryCount: EmojiData.categories.length + 1
+    // Keep only the tiny category metadata in the always-loaded layout. The
+    // full Emoji 17 database and grid live behind emojiPanelLoader.
+    readonly property int emojiCategoryCount: 10
+    readonly property var emojiCategoryNames: [
+        "Smileys & Emotion", "People & Body", "Animals & Nature",
+        "Food & Drink", "Travel & Places", "Activities", "Objects",
+        "Symbols", "Flags"
+    ]
+    readonly property var emojiCategoryIconCodes: [
+        "1f600", "1f44b", "1f43b", "1f354", "1f697", "26bd",
+        "1f4a1", "2764", "1f3f3"
+    ]
     readonly property int extendedSymbolCategoryCount: SymbolData.categories.length
 
     function extendedSymbolEntriesForPage() {
@@ -336,7 +361,7 @@ FutoKeyboardLayout {
     }
 
     function predictionLanguagesForLayout(layoutValue) {
-        if (!layoutSettings.automaticLanguageDetection) {
+        if (!languagesShareActiveLayout) {
             var selected = selectedPredictionLanguage(layoutValue)
             return selected !== "" && LanguageData.predictionSupported(selected)
                     ? selected : ""
@@ -418,17 +443,19 @@ FutoKeyboardLayout {
         // Shift/Backspace row, so sharing that width compresses the letters
         // into a narrow centred block. Let them consume each row's width.
         var activeScript = LetterLayouts.script(layoutVariant)
-        return activeScript === "arabic" || activeScript === "cyrillic"
+        return activeScript === "arabic" || activeScript === "persian"
+                || activeScript === "cyrillic"
                 || layoutVariant === 17 || layoutVariant === 18
     }
 
     function digitForLayout(value) {
         var digit = String(value)
-        if (!usesArabicDigits)
+        if (!usesLocalizedDigits)
             return digit
         var index = Number(digit)
         return isFinite(index) && index >= 0 && index <= 9
-                ? "٠١٢٣٤٥٦٧٨٩".charAt(index) : digit
+                ? (usesPersianDigits ? "۰۱۲۳۴۵۶۷۸۹" : "٠١٢٣٤٥٦٧٨٩").charAt(index)
+                : digit
     }
 
     function numberPageLabel() {
@@ -436,7 +463,7 @@ FutoKeyboardLayout {
     }
 
     function letterPageLabel() {
-        return usesArabicDigits ? "أبج" : "ABC"
+        return usesArabicDigits ? "أبج" : (usesPersianDigits ? "ابپ" : "ABC")
     }
 
     function secondarySymbolAt(row, column) {
@@ -451,7 +478,7 @@ FutoKeyboardLayout {
         // letter shortcuts.  If a dedicated Arabic number row is visible,
         // those shortcuts become Western digits so both forms stay one hold
         // away.  The actual 123 page itself always uses Western digits.
-        return row === 0 && column < 10 && usesArabicDigits
+        return row === 0 && column < 10 && usesLocalizedDigits
                 && !attributes.inSymView && !numberRowEnabled
                 ? digitForLayout(symbols[column]) : symbols[column]
     }
@@ -507,7 +534,7 @@ FutoKeyboardLayout {
         var languages = languagesForLayout(layoutVariant)
         if (languages.length < 1)
             return
-        if (!layoutSettings.automaticLanguageDetection) {
+        if (!languagesShareActiveLayout) {
             var selected = selectedPredictionLanguage(layoutVariant)
             if (selected === "")
                 return
@@ -522,7 +549,7 @@ FutoKeyboardLayout {
     }
 
     function cycleLetterLayout() {
-        if (!layoutSettings.automaticLanguageDetection) {
+        if (!languagesShareActiveLayout) {
             var languages = enabledPredictionLanguages()
             if (languages.length < 2)
                 return
@@ -531,8 +558,14 @@ FutoKeyboardLayout {
             var nextLanguage = languages[(currentLanguage + 1 + languages.length)
                                          % languages.length]
             var nextLayout = layoutForLanguage(nextLanguage)
-            if (layoutVariant !== nextLayout)
+            if (handler && handler.cancelSwipeSession)
+                handler.cancelSwipeSession()
+            if (layoutVariant !== nextLayout) {
+                suppressNextLayoutSwipeCancel = true
                 layoutSettings.layoutVariant = nextLayout
+            }
+            if (String(layoutSettings.manualPredictionLanguage) !== nextLanguage)
+                suppressNextLanguageSwipeCancel = true
             layoutSettings.manualPredictionLanguage = nextLanguage
             synchronizeDetectedLanguage()
             controlTimeout.restart()
@@ -543,6 +576,9 @@ FutoKeyboardLayout {
             return
         }
         var current = enabled.indexOf(layoutVariant)
+        if (handler && handler.cancelSwipeSession)
+            handler.cancelSwipeSession()
+        suppressNextLayoutSwipeCancel = true
         layoutSettings.layoutVariant = enabled[(current + 1 + enabled.length) % enabled.length]
         synchronizeDetectedLanguage()
         controlTimeout.restart()
@@ -563,7 +599,7 @@ FutoKeyboardLayout {
     }
 
     function emojiTabIconCode(pageIndex) {
-        return pageIndex === 0 ? "1f550" : EmojiData.categoryIconCodes[pageIndex - 1]
+        return pageIndex === 0 ? "1f550" : emojiCategoryIconCodes[pageIndex - 1]
     }
 
 	function emojiTabAssetPath(pageIndex) {
@@ -572,10 +608,10 @@ FutoKeyboardLayout {
 	}
 
     function emojiTabName(pageIndex) {
-        return pageIndex === 0 ? qsTr("Recent") : EmojiData.categoryNames[pageIndex - 1]
+        return pageIndex === 0 ? qsTr("Recent") : emojiCategoryNames[pageIndex - 1]
     }
 
-    function recentEmojiEntries() {
+    function recentEmojiCodes() {
         var codes
         try {
             codes = JSON.parse(String(layoutSettings.recentEmojis))
@@ -584,17 +620,13 @@ FutoKeyboardLayout {
         }
         if (!codes || codes.length === undefined)
             codes = []
-        var result = []
-        for (var i = 0; i < codes.length; ++i) {
-            var entry = EmojiData.entryForCode(String(codes[i]))
-            if (entry)
-                result.push(entry)
-        }
-        return result
+        return codes
     }
 
     function beginRecentEmojiView() {
-        recentEmojiViewEntries = recentEmojiEntries()
+        // Snapshot codes rather than the large EmojiData objects. Selecting an
+        // emoji must not reorder the visible history until the view changes.
+        recentEmojiViewEntries = recentEmojiCodes()
         recentEmojiViewActive = true
     }
 
@@ -604,14 +636,13 @@ FutoKeyboardLayout {
     }
 
     function emojiEntriesForPage() {
-        if (emojiPage < 0)
-            return EmojiData.search(emojiSearchQuery, enabledPredictionLanguages())
-        if (emojiPage === 0)
-            return recentEmojiViewActive ? recentEmojiViewEntries
-                                         : recentEmojiEntries()
-        var categoryIndex = Math.max(0, Math.min(EmojiData.categories.length - 1,
-                                                 emojiPage - 1))
-        return EmojiData.categories[categoryIndex]
+        var provider = emojiPanelLoader.item
+        if (!provider)
+            return []
+        var recentCodes = recentEmojiViewActive ? recentEmojiViewEntries
+                                                : recentEmojiCodes()
+        return provider.entriesForPage(emojiPage, emojiSearchQuery,
+                                       enabledPredictionLanguages(), recentCodes)
     }
 
     function recordEmoji(baseCode) {
@@ -644,7 +675,7 @@ FutoKeyboardLayout {
 		credentialMode = false
         emojiSearchMode = false
         emojiSearchQuery = ""
-        emojiPage = recentEmojiEntries().length > 0 ? 0 : 1
+        emojiPage = recentEmojiCodes().length > 0 ? 0 : 1
         if (emojiPage === 0)
             beginRecentEmojiView()
         else
@@ -729,7 +760,7 @@ FutoKeyboardLayout {
     function cancelEmojiSearch() {
         emojiSearchQuery = ""
         emojiSearchMode = false
-        emojiPage = recentEmojiEntries().length > 0 ? 0 : 1
+        emojiPage = recentEmojiCodes().length > 0 ? 0 : 1
         if (emojiPage === 0)
             beginRecentEmojiView()
         else
@@ -952,13 +983,25 @@ FutoKeyboardLayout {
     Connections {
         target: layoutSettings
         onLayoutVariantChanged: {
+            if (root.suppressNextLayoutSwipeCancel) {
+                root.suppressNextLayoutSwipeCancel = false
+            } else if (root.handler && root.handler.cancelSwipeSession) {
+                root.handler.cancelSwipeSession()
+            }
             root.updateSizes()
             root.synchronizeDetectedLanguage()
         }
         onEnabledLanguagesChanged: root.ensureLayoutAssignments()
         onLayoutAssignmentsChanged: root.ensureActiveLetterLayout()
         onAutomaticLanguageDetectionChanged: root.synchronizeDetectedLanguage()
-        onManualPredictionLanguageChanged: root.synchronizeDetectedLanguage()
+        onManualPredictionLanguageChanged: {
+            if (root.suppressNextLanguageSwipeCancel) {
+                root.suppressNextLanguageSwipeCancel = false
+            } else if (root.handler && root.handler.cancelSwipeSession) {
+                root.handler.cancelSwipeSession()
+            }
+            root.synchronizeDetectedLanguage()
+        }
         onNumberRowEnabledChanged: root.updateSizes()
         onSymbolNumberLayoutChanged: root.updateSizes()
         onAutoCapitalizationEnabledChanged: root.applyConfiguredAutocaps()
@@ -981,6 +1024,9 @@ FutoKeyboardLayout {
     }
 
     KeyboardRow {
+		id: compactNumberRow
+		followRowHeight: false
+		height: Math.round(root.keyHeight * root.numberRowHeightScale)
         opacity: root.cursorMoveMode ? 0 : 1
         visible: !root.emojiMode && !root.extendedSymbolMode
                  && !root.extraKeysMode
@@ -1090,9 +1136,14 @@ FutoKeyboardLayout {
         secondPage: attributes.inSymView2
     }
 
-    FutoEmojiGrid {
+    Loader {
+        id: emojiPanelLoader
+        active: root.emojiMode || root.emojiSearchMode
         visible: root.emojiMode
-        targetLayout: root
+        asynchronous: false
+        source: "FutoEmojiPanel.qml"
+
+        onLoaded: item.targetLayout = root
     }
 
     FutoExtendedSymbolGrid {
@@ -1108,21 +1159,21 @@ FutoKeyboardLayout {
     FutoLayoutEditor {
         visible: root.layoutEditorMode
         targetLayout: root
-        height: (layoutSettings.numberRowEnabled ? 5 : 4) * root.keyHeight
+		height: root.keyboardPanelHeight
     }
 
     FutoClipboardPanel {
         visible: root.clipboardMode
         targetLayout: root
         targetHandler: root.handler
-        height: (layoutSettings.numberRowEnabled ? 5 : 4) * root.keyHeight
+		height: root.keyboardPanelHeight
     }
 
 	FutoCredentialPanel {
 		visible: root.credentialMode
 		targetLayout: root
 		targetHandler: root.handler
-		height: (layoutSettings.numberRowEnabled ? 5 : 4) * root.keyHeight
+		height: root.keyboardPanelHeight
 	}
 
     KeyboardRow {

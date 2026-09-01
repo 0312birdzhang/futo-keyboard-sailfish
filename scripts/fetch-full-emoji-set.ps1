@@ -27,7 +27,7 @@ $openmoji = Get-SparseRepository "openmoji" "https://github.com/hfg-gmuend/openm
 $noto = Get-SparseRepository "noto-emoji" "https://github.com/googlefonts/noto-emoji.git" `
     "v2.051" @("png/128")
 $cldrLocales = @("en", "en-GB", "nl", "tr", "de", "fr", "es", "it", "pt", "pt-PT", `
-    "sv", "no", "da", "fi", "pl", "cs", "ro", "sl", "hr", "lv", "lt")
+    "sv", "no", "da", "fi", "pl", "cs", "ro", "sl", "hr", "lv", "lt", "fa")
 $cldrPaths = @()
 foreach ($locale in $cldrLocales) {
     $cldrPaths += "cldr-json/cldr-annotations-full/annotations/$locale"
@@ -41,13 +41,8 @@ Invoke-WebRequest -UseBasicParsing `
     -Uri "https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt" `
     -OutFile $emojiTest
 
-$bundledRoot = Join-Path $env:USERPROFILE ".cache\codex-runtimes\codex-primary-runtime\dependencies\node"
-$bundledNode = Join-Path $bundledRoot "bin\node.exe"
 $systemNode = Get-Command node -ErrorAction SilentlyContinue
-if (Test-Path -LiteralPath $bundledNode) {
-    $node = $bundledNode
-    $env:NODE_PATH = Join-Path $bundledRoot "node_modules"
-} elseif ($systemNode) {
+if ($systemNode) {
     $node = $systemNode.Source
 } else {
     throw "Node.js is required to generate the Emoji 17 dataset"

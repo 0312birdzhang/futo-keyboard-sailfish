@@ -17,6 +17,10 @@ InputHandler {
     id: futoHandler
 
     property int candidateSpaceIndex: -1
+    property bool committedSpaceArmed: false
+    property bool committedSpaceAllowsPeriod: false
+    property double committedSpaceTimestamp: 0
+    property int committedSpaceExpectedCursor: -1
     property string preedit: ""
     property int requestSerial: 0
     property int urlRequestSerial: 0
@@ -46,6 +50,8 @@ InputHandler {
 	property int swipeOutstanding: 0
 	property bool swipeReplacementActive: false
 	property string swipePreviousWord: ""
+	property string swipeOriginalWord: ""
+	property string swipeCorrectionLanguage: ""
 	// A Space-bar drag owns the complete touch sequence.  Without this guard,
 	// KeyboardBase starts feeding letter keys into swipe typing as soon as the
 	// finger leaves Space, which steals cursor-control gestures.
@@ -1284,7 +1290,14 @@ InputHandler {
         return true
     }
 
-
+    function predictionSignature() {
+        var result = []
+        for (var i = 0; i < predictionModel.count; ++i) {
+            var item = predictionModel.get(i)
+            result.push(String(item.source || item.text || ""))
+        }
+        return result.join("\u001f")
+    }
     ProfileControl {
         id: systemFeedback
     }
@@ -1522,6 +1535,7 @@ InputHandler {
         property int clipboardRetentionSeconds: 3600
         property bool clipboardReturnAfterPaste: true
         property bool keySoundEnabled: false
+		property bool keySoundFollowSystem: true
         property real keySoundVolume: 0.5
         property bool swipeTypingEnabled: true
         // Set only by the Top Menu compatibility action. Android applications
@@ -1787,8 +1801,14 @@ InputHandler {
                         Math.round(configuredVolume * 10))) * 10
     }
 
+	function keySoundActive() {
+		return keyboardSettings.keySoundEnabled
+				&& (!keyboardSettings.keySoundFollowSystem
+				    || systemFeedback.touchscreenToneLevel !== 0)
+	}
+
     function playKeySound(soundKind) {
-        if (!keyboardSettings.keySoundEnabled || !soundKind)
+		if (!keySoundActive() || !soundKind)
             return
         helper.typedCall("PlayKeySound", [
             { "type": "s", "value": soundKind },
@@ -2225,7 +2245,7 @@ InputHandler {
             return "file:///usr/share/futo-keyboard-sailfish/icons/icon-m-emoji.svg"
         if (actionId === "microphone") return "image://theme/icon-m-browser-microphone"
         if (actionId === "sound")
-            return keyboardSettings.keySoundEnabled
+            return keySoundActive()
                     ? "image://theme/icon-m-speaker-on"
                     : "image://theme/icon-m-speaker-mute"
         if (actionId === "incognito") return "image://theme/icon-m-incognito"
@@ -2508,6 +2528,16 @@ InputHandler {
 			readonly property bool voiceStatusVisible: futoHandler.voiceRecording
 			        || futoHandler.voiceBusy || futoHandler.voiceMessage !== ""
 			readonly property bool credentialSaveVisible: false
+			// The live system clipboard is separate from FUTO's optional,
+			// persistent clipboard history. Password fields suppress predictions,
+			// but must keep the ordinary one-shot Paste action available without
+			// recording the copied value in FUTO's history.
+			readonly property bool passwordClipboardPasteVisible:
+			        futoHandler.passwordField && Clipboard.hasText
+			        && !cursorStatusVisible && !modifierStatusVisible
+			        && !emojiTabsVisible && !emojiSearchVisible && !symbolTabsVisible
+			        && !controlsVisible && !voiceStatusVisible
+			        && !keyboardLayout.credentialMode
 			readonly property bool passwordVaultVisible:
 			        keyboardSettings.passwordSavingEnabled
 			        && !cursorStatusVisible
@@ -2544,6 +2574,7 @@ InputHandler {
 			        || controlsVisible || voiceStatusVisible || credentialSaveVisible
 			        || futoHandler.ordinaryPredictionStripEnabled
 			        || futoHandler.urlHistoryStripEnabled
+					|| passwordClipboardPasteVisible
 					|| passwordVaultVisible
 			        || predictionContentAvailable)
             height: !futoHandler.hardwareKeyboardSuppressed && stripRequired
@@ -2614,6 +2645,18 @@ InputHandler {
                     onSuggestionsUpdated: predictionList.predictionsChanged()
                 }
             }
+
+			PasteButton {
+				id: passwordClipboardPasteButton
+				anchors.left: parent.left
+				height: parent.height
+				z: 20
+				visible: topStrip.passwordClipboardPasteVisible
+				onClicked: {
+					futoHandler.paste(Clipboard.text)
+					keyboard.expandedPaste = false
+				}
+			}
 
             Label {
                 anchors.fill: parent
@@ -2807,6 +2850,8 @@ InputHandler {
 
 			BackgroundItem {
 				anchors.fill: parent
+				anchors.leftMargin: topStrip.passwordClipboardPasteVisible
+				        ? passwordClipboardPasteButton.width : 0
 				z: 4
 				visible: topStrip.passwordVaultVisible
 				onClicked: futoHandler.openPasswordVault()
@@ -3382,7 +3427,7 @@ InputHandler {
                                 || (actionId === "microphone"
                                     && futoHandler.voiceRecording)
                                 || (actionId === "sound"
-                                    && keyboardSettings.keySoundEnabled)
+								    && futoHandler.keySoundActive())
 								|| (actionId === "desktopkeys"
 								    && keyboardSettings.desktopToolbarEnabled)
                             width: configuredControlButtons.buttonWidth
@@ -3691,6 +3736,7 @@ InputHandler {
             commit(preedit)
         }
         if (!editorSessionActive) {
+			clearCommittedSpace()
 			endForcedAppSupportSession()
 			cancelVoiceInput()
 			cancelSwipeSession()
@@ -3800,6 +3846,7 @@ InputHandler {
         }
         onFocusTargetChanged: {
 			futoHandler.cancelSwipeSession()
+			futoHandler.clearCommittedSpace()
 			if (!activeEditor)
 				futoHandler.endForcedAppSupportSession()
 			// A new editor must not inherit the fallback text buffer from the
@@ -3843,6 +3890,20 @@ InputHandler {
 			futoHandler.refreshApplicationSuggestions()
         }
         onCursorPositionChanged: {
+            if (futoHandler.committedSpaceArmed
+                    && futoHandler.committedSpaceExpectedCursor >= 0
+                    && MInputMethodQuick.surroundingTextValid
+                    && MInputMethodQuick.cursorPosition
+                       !== futoHandler.committedSpaceExpectedCursor) {
+                var currentCursor = MInputMethodQuick.cursorPosition
+                var recentCommittedSpace = Date.now()
+                        - futoHandler.committedSpaceTimestamp <= 1200
+                        && currentCursor > 0
+                        && MInputMethodQuick.surroundingText.charAt(
+                               currentCursor - 1) === " "
+                if (!recentCommittedSpace)
+                    futoHandler.clearCommittedSpace()
+            }
             if (futoHandler.active && futoHandler.preedit === "") {
 				futoHandler.syncEditorTypedBuffer()
                 editorContextTimer.restart()
@@ -4286,6 +4347,20 @@ InputHandler {
         learnWithPrevious(lastWord(contextBeforeCursor()), word)
     }
 
+	function learnSwipeCorrection(source, replacement, language) {
+		if (!source || !replacement
+				|| String(source).toLocaleLowerCase()
+				   === String(replacement).toLocaleLowerCase()
+				|| !keyboardSettings.personalLearningEnabled
+				|| futoHandler.incognitoMode || urlField || passwordField)
+			return
+		helper.typedCall("AcceptSwipeCorrection", [
+			{ "type": "s", "value": language },
+			{ "type": "s", "value": String(source) },
+			{ "type": "s", "value": String(replacement) }
+		], function() {}, function() {})
+	}
+
     function applyPrediction(replacement) {
         if (chineseMode && chineseComposing) {
             commitChineseCandidate(replacement)
@@ -4294,6 +4369,8 @@ InputHandler {
         if (preedit === "" && editingWord !== "") {
             var replacingSwipe = swipeReplacementActive
             var previousSwipeWord = swipePreviousWord
+			var originalSwipeWord = swipeOriginalWord
+			var correctionLanguage = swipeCorrectionLanguage
             var start = editingWordStart
             var length = editingWordLength
             var cursor = MInputMethodQuick.cursorPosition
@@ -4306,9 +4383,13 @@ InputHandler {
             predictionTimer.stop()
             nextPredictionTimer.stop()
 			MInputMethodQuick.sendCommit(replacementText, start - cursor, length)
+            if (addEditingSpace)
+                armCommittedSpace(start + replacementText.length)
             clearEditingWord()
 			swipeReplacementActive = false
 			swipePreviousWord = ""
+			swipeOriginalWord = ""
+			swipeCorrectionLanguage = ""
             correctionQuery = ""
             correctionCandidate = ""
             nextWordMode = false
@@ -4316,6 +4397,8 @@ InputHandler {
             suggestionsUpdated()
             editorContextTimer.restart()
 			if (replacingSwipe) {
+				learnSwipeCorrection(originalSwipeWord, replacement,
+				                   correctionLanguage)
 				learnWithPrevious(previousSwipeWord, replacement)
 				scheduleNextWords(replacement)
 			}
@@ -4324,8 +4407,13 @@ InputHandler {
         var addSpace = keyboardSettings.autoSpaceAfterSuggestion
         candidateSpaceIndex = addSpace && MInputMethodQuick.surroundingTextValid
                 ? MInputMethodQuick.cursorPosition + replacement.length + 1 : -1
+        var cursorBeforeSuggestion = MInputMethodQuick.surroundingTextValid
+                ? MInputMethodQuick.cursorPosition : -1
         learn(replacement)
         commit(replacement + (addSpace ? " " : ""))
+        if (addSpace)
+            armCommittedSpace(cursorBeforeSuggestion < 0 ? -1
+                              : cursorBeforeSuggestion + replacement.length + 1)
         if (keyboard.shiftState !== ShiftState.LockedShift) {
             keyboard.shiftState = addSpace ? ShiftState.AutoShift : ShiftState.NoShift
         }
@@ -4341,7 +4429,18 @@ InputHandler {
 		if (swipeReplacementActive) {
 			swipeReplacementActive = false
 			swipePreviousWord = ""
+			swipeOriginalWord = ""
+			swipeCorrectionLanguage = ""
 			clearEditingWord()
+		}
+		// Quick Settings intentionally stays open while its language button is
+		// tapped repeatedly. The first subsequent letter touch must close that
+		// overlay and begin the gesture immediately instead of consuming the
+		// user's first swipe after the language change.
+		if (keyboard.layout && keyboard.layout.controlMode
+				&& pressedKey && pressedKey.swipeTypingKey === true
+				&& keyboard.layout.hideControlStrip) {
+			keyboard.layout.hideControlStrip()
 		}
 		// KeyboardBase treats a downward drag as a dismissal before the swipe
 		// decoder can finish.  A press that can begin word swiping owns the
@@ -4416,6 +4515,11 @@ InputHandler {
 
         var handled = false
         var correctedSpaceIndex = -1
+        var punctuationText = pressedKey && pressedKey.text
+                ? String(pressedKey.text) : ""
+        var punctuationKey = ",.?!:;".indexOf(punctuationText) >= 0
+        if (pressedKey.key !== Qt.Key_Space && !punctuationKey)
+            clearCommittedSpace()
         keyboard.expandedPaste = false
 
         if (pressedKey.key !== Qt.Key_Backspace)
@@ -4436,6 +4540,8 @@ InputHandler {
                 var cursorBeforeCommit = MInputMethodQuick.cursorPosition
                 learn(accepted)
                 commit(accepted + " ")
+                armCommittedSpace(MInputMethodQuick.surroundingTextValid
+                                  ? cursorBeforeCommit + accepted.length + 1 : -1)
                 scheduleNextWords(accepted)
                 if (corrected && keyboardSettings.undoCorrectionEnabled
                         && MInputMethodQuick.surroundingTextValid) {
@@ -4447,18 +4553,24 @@ InputHandler {
                 }
                 keyboard.autocaps = false
             } else if (keyboardSettings.doubleSpacePeriodEnabled
-                       && MInputMethodQuick.surroundingTextValid
-                       && MInputMethodQuick.cursorPosition >= 2
-                       && MInputMethodQuick.surroundingText.charAt(
-                           MInputMethodQuick.cursorPosition - 1) === " "
-                       && ".?!".indexOf(MInputMethodQuick.surroundingText.charAt(
-                           MInputMethodQuick.cursorPosition - 2)) < 0) {
+                       && committedSpaceIsCurrent()
+                       && committedSpaceAllowsPeriod
+                       && smartPunctuationField()) {
                 nextContextOverride = contextBeforeCursor()
                 MInputMethodQuick.sendCommit(". ", -1, 1)
+                clearCommittedSpace()
                 nextPredictionTimer.restart()
             } else {
                 scheduleNextWords("")
+                var cursorBeforeSpace = MInputMethodQuick.surroundingTextValid
+                        ? MInputMethodQuick.cursorPosition : -1
+                var previousCharacter = cursorBeforeSpace > 0
+                        ? MInputMethodQuick.surroundingText.charAt(cursorBeforeSpace - 1) : ""
+                var periodAllowed = previousCharacter !== ""
+                        && ".?! \n\t".indexOf(previousCharacter) < 0
                 MInputMethodQuick.sendCommit(" ")
+                armCommittedSpace(cursorBeforeSpace < 0 ? -1
+                                  : cursorBeforeSpace + 1, periodAllowed)
             }
             if (keyboard.shiftState !== ShiftState.LockedShift)
                 keyboard.shiftState = ShiftState.AutoShift
@@ -4516,15 +4628,14 @@ InputHandler {
                     learn(preedit)
                     commit(preedit + pressedKey.text)
                 } else if (keyboardSettings.smartPunctuationEnabled
-                           && candidateSpaceIndex > 0
-                           && candidateSpaceIndex === MInputMethodQuick.cursorPosition
-                           && ",.?!".indexOf(pressedKey.text) >= 0
-                           && MInputMethodQuick.surroundingText.charAt(
-                               MInputMethodQuick.cursorPosition - 1) === " ") {
+                           && punctuationKey && smartPunctuationField()
+                           && spaceImmediatelyBeforeCursor()) {
                     MInputMethodQuick.sendCommit(pressedKey.text + " ", -1, 1)
                     preedit = ""
+                    clearCommittedSpace()
                 } else {
                     MInputMethodQuick.sendCommit(pressedKey.text)
+                    clearCommittedSpace()
                 }
                 handled = true
             }
@@ -4673,6 +4784,8 @@ InputHandler {
 		swipeOutstanding = 0
 		swipeReplacementActive = false
 		swipePreviousWord = ""
+		swipeOriginalWord = ""
+		swipeCorrectionLanguage = ""
 		resetSwipePath()
 	}
 
@@ -4731,9 +4844,19 @@ InputHandler {
 	}
 
 	function finishSwipeGesture() {
-		if (swipePath.length < 3 || !swipeKeyAllowed(pressedKey))
+		// Two-letter words such as "as" are valid gestures. Requiring three
+		// crossed keys made them impossible regardless of dictionary quality.
+		if (swipePath.length < 2 || !swipeKeyAllowed(pressedKey))
 			return false
 		var serializedPath = swipePath.join(";")
+		if (keyboard.layout && keyboard.layout.serializedSwipeTrace) {
+			var firstParts = String(swipePath[0]).split(":")
+			var lastParts = String(swipePath[swipePath.length - 1]).split(":")
+			var continuousPath = keyboard.layout.serializedSwipeTrace(
+			            Number(firstParts[0]), Number(lastParts[0]))
+			if (continuousPath !== "")
+				serializedPath = continuousPath
+		}
 		var geometry = swipeGeometry()
 		resetSwipePath()
 		if (geometry === "")
@@ -4791,6 +4914,8 @@ InputHandler {
 					futoHandler.candidateSpaceIndex = -1
 					futoHandler.swipeReplacementActive = false
 					futoHandler.swipePreviousWord = ""
+					futoHandler.swipeOriginalWord = ""
+					futoHandler.swipeCorrectionLanguage = ""
 					futoHandler.clearEditingWord()
 					futoHandler.correctionQuery = ""
 					futoHandler.correctionCandidate = ""
@@ -4808,7 +4933,11 @@ InputHandler {
 			}
 			var cursor = MInputMethodQuick.cursorPosition
 			MInputMethodQuick.sendCommit(word + " ")
+			futoHandler.armCommittedSpace(cursor + word.length + 1)
 			futoHandler.swipePreviousWord = previousWord
+			futoHandler.swipeOriginalWord = word
+			futoHandler.swipeCorrectionLanguage = result.language
+			        ? String(result.language) : futoHandler.detectedLanguage
 			futoHandler.learnWithPrevious(previousWord, word)
 			futoHandler.candidateSpaceIndex = cursor + word.length + 1
 			futoHandler.editingWord = word
@@ -4833,6 +4962,45 @@ InputHandler {
 		})
 		return true
 	}
+
+    function clearCommittedSpace() {
+        committedSpaceArmed = false
+        committedSpaceAllowsPeriod = false
+        committedSpaceTimestamp = 0
+        committedSpaceExpectedCursor = -1
+    }
+
+    function armCommittedSpace(expectedCursor, allowPeriod) {
+        committedSpaceArmed = true
+        committedSpaceAllowsPeriod = allowPeriod === undefined ? true : !!allowPeriod
+        committedSpaceTimestamp = Date.now()
+        committedSpaceExpectedCursor = Number(expectedCursor)
+    }
+
+    function committedSpaceIsCurrent() {
+        if (!committedSpaceArmed
+                || Date.now() - committedSpaceTimestamp > 1200)
+            return false
+        // Native and Android editors can publish their cursor update one event
+        // late. Trust the space we just committed, but reject it once an
+        // authoritative cursor position says the user moved elsewhere.
+        return committedSpaceExpectedCursor < 0
+                || !MInputMethodQuick.surroundingTextValid
+                || MInputMethodQuick.cursorPosition === committedSpaceExpectedCursor
+    }
+
+    function spaceImmediatelyBeforeCursor() {
+        if (committedSpaceIsCurrent())
+            return true
+        return MInputMethodQuick.surroundingTextValid
+                && MInputMethodQuick.cursorPosition > 0
+                && MInputMethodQuick.surroundingText.charAt(
+                    MInputMethodQuick.cursorPosition - 1) === " "
+    }
+
+    function smartPunctuationField() {
+        return !passwordField && !urlField && !immediateCommitField
+    }
 
     function clearUndoCorrection() {
         undoCorrectionAvailable = false
@@ -4905,7 +5073,29 @@ InputHandler {
     }
 
     function isInputCharacter(character) {
-        return isLetterCharacter(character) || "'-’".indexOf(character) >= 0
+        return isLetterCharacter(character) || character === "\u200c"
+                || "'-’".indexOf(character) >= 0
+    }
+
+    function insertWordCharacter(text) {
+        text = String(text || "")
+        if (text === "")
+            return
+        clearCommittedSpace()
+        if (immediateCommitField) {
+            if (preedit !== "")
+                commit(preedit)
+            MInputMethodQuick.sendCommit(text)
+            clearEditingWord()
+        } else if (editingWord !== "") {
+            MInputMethodQuick.sendCommit(text)
+            clearEditingWord()
+            editorContextTimer.restart()
+        } else {
+            preedit += text
+            MInputMethodQuick.sendPreedit(preedit)
+            requestSuggestionsSoon()
+        }
     }
 
     function sendCursorSteps(horizontalSteps, verticalSteps) {
@@ -5005,6 +5195,7 @@ InputHandler {
 
     function reset() {
 		cancelSwipeSession()
+        clearCommittedSpace()
         requestSerial++
         urlRequestSerial++
         predictionTimer.stop()
@@ -5025,6 +5216,7 @@ InputHandler {
     }
 
     function commit(text) {
+        clearCommittedSpace()
         requestSerial++
         predictionTimer.stop()
         nextPredictionTimer.stop()

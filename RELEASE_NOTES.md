@@ -1,10 +1,14 @@
-# FUTO Keyboard for Sailfish OS 0.2.1
+# FUTO Keyboard for Sailfish OS 0.2.3
 
-## New feature
-
-- Added an optional **Show keyboard** action to the Sailfish OS Top Menu, allowing the keyboard to be opened in Android apps that normally do not show a keyboard.
+This update improves keyboard stability and fixes several typing issues.
 
 ## Fixes
 
-- Holding the language/layout button in Quick Settings now switches to another enabled Sailfish OS keyboard.
-- Secondary characters no longer appear when briefly holding over a letter during swipe typing.
+- Reduced memory use when opening, scrolling and switching emoji categories.
+- The suggestion strip no longer jumps back while browsing predictions.
+- The first swipe after switching languages now works immediately.
+- Two-letter words such as “as” can now be entered by swiping.
+- Swiped words are capitalized correctly on Cyrillic and Greek layouts.
+- Added the missing Polish `ą` and `Ą` characters.
+- Improved double-space periods and removal of spaces before punctuation.
+- The current clipboard can now be pasted into password fields without enabling clipboard history.
